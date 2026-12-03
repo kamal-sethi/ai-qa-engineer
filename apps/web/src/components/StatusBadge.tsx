@@ -20,6 +20,10 @@ const RUN_STATUS_STYLES: Record<
     badge: "bg-zinc-100 text-zinc-600 border-zinc-200",
     dot: "bg-zinc-400",
   },
+  "Not Tested": {
+    badge: "bg-zinc-50 text-zinc-500 border-zinc-200",
+    dot: "bg-zinc-300",
+  },
 };
 
 export function RunStatusBadge({ status }: { status: RunStatus }) {

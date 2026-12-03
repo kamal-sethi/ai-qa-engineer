@@ -7,7 +7,7 @@ export type NavSection =
   | "settings"
   | "help";
 
-export type RunStatus = "Completed" | "Failed" | "Running" | "Pending";
+export type RunStatus = "Completed" | "Failed" | "Running" | "Pending" | "Not Tested";
 
 export type BugSeverity = "Critical" | "High" | "Medium" | "Low";
 

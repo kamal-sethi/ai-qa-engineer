@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Menu, Plus } from "lucide-react";
+import { Bot, CheckCircle2, Menu, Plus, X } from "lucide-react";
+import type { ApiApplicationData } from "@/lib/api";
 import {
   INITIAL_APPLICATIONS,
   INITIAL_BUGS,
@@ -82,47 +83,23 @@ export function DashboardClient() {
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [selectedRun, setSelectedRun] = useState<TestRun | null>(null);
   const [selectedBug, setSelectedBug] = useState<BugIssue | null>(null);
+  const [successNotice, setSuccessNotice] = useState<Application | null>(null);
 
-  const handleAddApplication = (name: string, stagingUrl: string) => {
-    const newId = `app-${Date.now()}`;
+  const handleApplicationAdded = (created: ApiApplicationData) => {
     const newApp: Application = {
-      id: newId,
-      name,
-      stagingUrl,
-      lastTested: "Queued now",
+      id: created.id,
+      name: created.name,
+      stagingUrl: created.url,
+      lastTested: "Not tested yet",
       testCasesCount: 0,
-      latestRunStatus: "Pending",
+      latestRunStatus: "Not Tested",
       discoveredElements: 0,
       discoveredRoutes: ["/"],
-      framework: "Detecting...",
-    };
-
-    const initialRun: TestRun = {
-      id: `run-${Date.now()}`,
-      applicationId: newId,
-      applicationName: name,
-      runLabel: "Run #1085 · Initial Discovery",
-      date: "Dec 3, 2026 · Just now",
-      totalTests: 0,
-      passed: 0,
-      failed: 0,
-      status: "Pending",
-      duration: "—",
-      trigger: "Autonomous Crawl",
-      browser: "Chromium 131 (Playwright)",
-      steps: [
-        {
-          id: "step-init",
-          name: "Queued for initial DOM & route discovery",
-          status: "Pending",
-          durationMs: 0,
-        },
-      ],
+      framework: "Not scanned yet",
     };
 
     setApplications((prev) => [newApp, ...prev]);
-    setTestRuns((prev) => [initialRun, ...prev]);
-    setTotalRunsCount((prev) => prev + 1);
+    setSuccessNotice(newApp);
   };
 
   const handleTriggerRun = (app: Application) => {
@@ -231,6 +208,45 @@ export function DashboardClient() {
             )}
           </div>
 
+          {successNotice && (
+            <div
+              role="status"
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900"
+            >
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2
+                  className="h-4 w-4 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <span>
+                  <strong className="font-semibold">{successNotice.name}</strong>{" "}
+                  was registered ({successNotice.stagingUrl}). No tests have been
+                  executed yet.
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedApp(successNotice);
+                    setSuccessNotice(null);
+                  }}
+                  className="font-medium text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+                >
+                  Open details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSuccessNotice(null)}
+                  className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100"
+                  aria-label="Dismiss notification"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Section Content */}
           {activeSection === "overview" && (
             <div className="space-y-6">
@@ -299,7 +315,7 @@ export function DashboardClient() {
       <AddApplicationModal
         open={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onAdd={handleAddApplication}
+        onSuccess={handleApplicationAdded}
       />
 
       <ApplicationDetailDrawer
