@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { env } from "../config/env.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { ApiError } from "../utils/apiError.js";
 
 export function errorHandler(
@@ -32,6 +33,63 @@ export function errorHandler(
       error: {
         code: "INVALID_JSON",
         message: "Malformed JSON request body",
+      },
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
+  // Prisma known request errors — never leak SQL, table names, or credentials
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    console.error(`[Prisma Error] code=${err.code}`);
+
+    if (err.code === "P2002") {
+      res.status(409).json({
+        success: false,
+        error: {
+          code: "CONFLICT",
+          message: "An application with these details already exists",
+        },
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    if (err.code === "P2025") {
+      res.status(404).json({
+        success: false,
+        error: {
+          code: "NOT_FOUND",
+          message: "Requested resource was not found",
+        },
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    res.status(400).json({
+      success: false,
+      error: {
+        code: "DATABASE_REQUEST_ERROR",
+        message: "Database request could not be completed",
+      },
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
+  if (
+    err instanceof Prisma.PrismaClientInitializationError ||
+    err instanceof Prisma.PrismaClientRustPanicError ||
+    err instanceof Prisma.PrismaClientUnknownRequestError ||
+    err instanceof Prisma.PrismaClientValidationError
+  ) {
+    console.error(`[Prisma Error] type=${err.name}`);
+    res.status(503).json({
+      success: false,
+      error: {
+        code: "DATABASE_UNAVAILABLE",
+        message: "Database service is currently unavailable",
       },
       timestamp: new Date().toISOString(),
     });

@@ -1,0 +1,9 @@
+node_modules
+# Keep environment variables out of version control
+.env
+
+/src/generated/prisma
+
+# Generated Prisma AI agent skills
+.agents/
+skills-lock.json
