@@ -1,6 +1,58 @@
+export type DiscoveryRunStatus = "PENDING" | "RUNNING" | "COMPLETED" | "FAILED";
+
 export interface CreateApplicationPayload {
   name: string;
   url: string;
+}
+
+export interface ApiDiscoveredPageMetadata {
+  statusCode?: number | null;
+  classification?: "PAGE" | "BROKEN_LINK";
+  internalLinks?: string[];
+  buttons?: Array<{ text: string; type: string | null }>;
+  forms?: Array<{ id: string | null; method: string; fields: unknown[] }>;
+  loadDurationMs?: number;
+}
+
+export interface ApiDiscoveredPage {
+  id: string;
+  discoveryRunId: string;
+  url: string;
+  title: string | null;
+  pageType: string | null;
+  depth: number;
+  metadata: ApiDiscoveredPageMetadata | null;
+  screenshotPath: string | null;
+  createdAt: string;
+}
+
+export interface ApiDiscoveryRunSummary {
+  brokenPagesCount?: number;
+  blockedRequestsCount?: number;
+  skippedResources?: Array<{
+    url: string;
+    contentType: string | null;
+    resourceType: string;
+    reason: string;
+  }>;
+  errors?: Array<{
+    url: string;
+    depth: number;
+    error: string;
+  }>;
+}
+
+export interface ApiDiscoveryRun {
+  id: string;
+  applicationId: string;
+  status: DiscoveryRunStatus;
+  startedAt: string | null;
+  completedAt: string | null;
+  errorMessage: string | null;
+  pagesCount: number;
+  summary?: ApiDiscoveryRunSummary | null;
+  createdAt: string;
+  pages?: ApiDiscoveredPage[];
 }
 
 export interface ApiApplicationData {
@@ -8,8 +60,9 @@ export interface ApiApplicationData {
   name: string;
   url: string;
   status: string;
-  persisted: boolean;
   createdAt: string;
+  updatedAt: string;
+  discoveryRuns?: ApiDiscoveryRun[];
 }
 
 export interface ApiValidationDetail {
@@ -56,18 +109,19 @@ const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000"
 ).replace(/\/+$/, "");
 
-export async function createApplicationRequest(
-  payload: CreateApplicationPayload
-): Promise<ApiSuccessResponse<ApiApplicationData>> {
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit
+): Promise<ApiSuccessResponse<T>> {
   let response: Response;
 
   try {
-    response = await fetch(`${API_BASE_URL}/api/v1/applications`, {
-      method: "POST",
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
       headers: {
         "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
       },
-      body: JSON.stringify(payload),
     });
   } catch {
     throw new ApiClientError(
@@ -77,11 +131,9 @@ export async function createApplicationRequest(
     );
   }
 
-  let body: ApiSuccessResponse<ApiApplicationData> | ApiErrorResponse | null = null;
+  let body: ApiSuccessResponse<T> | ApiErrorResponse | null = null;
   try {
-    body = (await response.json()) as
-      | ApiSuccessResponse<ApiApplicationData>
-      | ApiErrorResponse;
+    body = (await response.json()) as ApiSuccessResponse<T> | ApiErrorResponse;
   } catch {
     body = null;
   }
@@ -93,7 +145,7 @@ export async function createApplicationRequest(
         ? "An application with this name or URL already exists."
         : response.status >= 500
           ? "The backend service encountered an error. Please try again."
-          : "Unable to connect application. Please verify your inputs.";
+          : "Request could not be completed. Please verify your inputs.";
 
     throw new ApiClientError(
       errBody?.message || fallbackMessage,
@@ -104,4 +156,37 @@ export async function createApplicationRequest(
   }
 
   return body;
+}
+
+export function createApplicationRequest(
+  payload: CreateApplicationPayload
+): Promise<ApiSuccessResponse<ApiApplicationData>> {
+  return requestJson<ApiApplicationData>("/api/v1/applications", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchApplicationsRequest(): Promise<
+  ApiSuccessResponse<ApiApplicationData[]>
+> {
+  return requestJson<ApiApplicationData[]>("/api/v1/applications", {
+    method: "GET",
+  });
+}
+
+export function fetchApplicationDetailRequest(
+  id: string
+): Promise<ApiSuccessResponse<ApiApplicationData>> {
+  return requestJson<ApiApplicationData>(`/api/v1/applications/${id}`, {
+    method: "GET",
+  });
+}
+
+export function triggerDiscoveryRequest(
+  id: string
+): Promise<ApiSuccessResponse<ApiDiscoveryRun>> {
+  return requestJson<ApiDiscoveryRun>(`/api/v1/applications/${id}/discover`, {
+    method: "POST",
+  });
 }

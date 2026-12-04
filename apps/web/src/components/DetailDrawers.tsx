@@ -66,23 +66,36 @@ function DrawerShell({ title, subtitle, onClose, children }: DrawerShellProps) {
 
 export function ApplicationDetailDrawer({
   application,
+  isLoadingDetail = false,
   onClose,
   onTriggerRun,
 }: {
   application: Application | null;
+  isLoadingDetail?: boolean;
   onClose: () => void;
-  onTriggerRun: (app: Application) => void;
+  onTriggerRun: (app: Application) => Promise<void> | void;
 }) {
   const [isTriggering, setIsTriggering] = useState(false);
 
   if (!application) return null;
 
-  const handleRun = () => {
+  const isRunActive =
+    application.discoveryStatus === "PENDING" ||
+    application.discoveryStatus === "RUNNING";
+  const pages = application.discoveredPages ?? [];
+  const skippedResources = application.discoverySummary?.skippedResources ?? [];
+  const brokenPagesCount =
+    application.discoverySummary?.brokenPagesCount ??
+    pages.filter((p) => p.pageType === "BROKEN_LINK").length;
+
+  const handleRun = async () => {
+    if (isTriggering || isRunActive) return;
     setIsTriggering(true);
-    setTimeout(() => {
-      onTriggerRun(application);
+    try {
+      await onTriggerRun(application);
+    } finally {
       setIsTriggering(false);
-    }, 550);
+    }
   };
 
   return (
@@ -94,70 +107,138 @@ export function ApplicationDetailDrawer({
       <div className="space-y-6">
         <div className="flex items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50/70 p-4">
           <div>
-            <p className="text-xs font-medium text-zinc-500">Latest Run Status</p>
-            <div className="mt-1.5">
+            <p className="text-xs font-medium text-zinc-500">Discovery Status</p>
+            <div className="mt-1.5 flex items-center gap-2">
               <RunStatusBadge status={application.latestRunStatus} />
+              {isRunActive && (
+                <span className="text-xs text-zinc-500 tabular-nums">
+                  {application.pagesCount ?? 0} pages found
+                </span>
+              )}
             </div>
           </div>
           <button
             type="button"
             onClick={handleRun}
-            disabled={isTriggering}
-            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-70"
+            disabled={isTriggering || isRunActive}
+            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 px-3 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
           >
-            {isTriggering ? (
+            {isTriggering || isRunActive ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            {isTriggering ? "Starting crawl..." : "Run Autonomous QA"}
+            {isTriggering
+              ? "Starting..."
+              : isRunActive
+                ? "Discovering..."
+                : "Run Discovery"}
           </button>
         </div>
 
+        {application.discoveryStatus === "FAILED" && application.discoveryError && (
+          <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+            {application.discoveryError}
+          </div>
+        )}
+
         <dl className="grid grid-cols-2 gap-4 rounded-lg border border-zinc-200 p-4 text-xs">
           <div>
-            <dt className="text-zinc-500">Framework</dt>
-            <dd className="mt-1 font-medium text-zinc-900">
-              {application.framework}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Last Tested</dt>
+            <dt className="text-zinc-500">Last Discovery</dt>
             <dd className="mt-1 font-medium text-zinc-900">
               {application.lastTested}
             </dd>
           </div>
           <div>
-            <dt className="text-zinc-500">Generated Test Cases</dt>
+            <dt className="text-zinc-500">HTML Pages Found</dt>
             <dd className="mt-1 font-medium tabular-nums text-zinc-900">
-              {application.testCasesCount}
+              {application.pagesCount ?? pages.length}
             </dd>
           </div>
           <div>
-            <dt className="text-zinc-500">Discovered UI Elements</dt>
+            <dt className="text-zinc-500">Broken Links (4xx/5xx)</dt>
+            <dd
+              className={`mt-1 font-medium tabular-nums ${
+                brokenPagesCount > 0 ? "text-red-600" : "text-zinc-900"
+              }`}
+            >
+              {brokenPagesCount}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-zinc-500">Skipped Resources</dt>
             <dd className="mt-1 font-medium tabular-nums text-zinc-900">
-              {application.discoveredElements}
+              {skippedResources.length}
             </dd>
           </div>
         </dl>
 
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
-            Discovered Routes
-          </h3>
-          <ul className="mt-2.5 divide-y divide-zinc-100 rounded-lg border border-zinc-200">
-            {application.discoveredRoutes.map((route) => (
-              <li
-                key={route}
-                className="flex items-center justify-between px-3.5 py-2.5 font-mono text-xs text-zinc-700"
-              >
-                <span>{route}</span>
-                <span className="text-[11px] font-sans text-zinc-400">
-                  Indexed
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+              Discovered Pages
+            </h3>
+            {isLoadingDetail && (
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin text-zinc-400"
+                aria-hidden="true"
+              />
+            )}
+          </div>
+
+          {pages.length === 0 ? (
+            <p className="mt-2.5 rounded-lg border border-zinc-200 px-3.5 py-4 text-xs text-zinc-500">
+              {isRunActive
+                ? "Crawling staging pages with Playwright..."
+                : "No HTML pages persisted for this run yet."}
+            </p>
+          ) : (
+            <ul className="mt-2.5 divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+              {pages.map((page) => {
+                const statusCode = page.metadata?.statusCode ?? null;
+                const isBroken = page.pageType === "BROKEN_LINK";
+                let pathname = page.url;
+                try {
+                  const u = new URL(page.url);
+                  pathname = `${u.pathname}${u.search}` || "/";
+                } catch {
+                  // fallback to full URL
+                }
+
+                return (
+                  <li
+                    key={page.id}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-zinc-800">
+                        {pathname}
+                      </p>
+                      {page.title && (
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-500">
+                          {page.title}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="text-[11px] text-zinc-400 tabular-nums">
+                        d{page.depth}
+                      </span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${
+                          isBroken
+                            ? "border-red-200 bg-red-50 text-red-700"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {statusCode ?? (isBroken ? "ERR" : "200")}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
 
         <div className="pt-2">

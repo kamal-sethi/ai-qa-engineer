@@ -1,3 +1,9 @@
+import type {
+  ApiDiscoveredPage,
+  ApiDiscoveryRunSummary,
+  DiscoveryRunStatus,
+} from "@/lib/api";
+
 export type NavSection =
   | "overview"
   | "applications"
@@ -7,7 +13,12 @@ export type NavSection =
   | "settings"
   | "help";
 
-export type RunStatus = "Completed" | "Failed" | "Running" | "Pending" | "Not Tested";
+export type RunStatus =
+  | "Completed"
+  | "Failed"
+  | "Running"
+  | "Pending"
+  | "Not Tested";
 
 export type BugSeverity = "Critical" | "High" | "Medium" | "Low";
 
@@ -25,6 +36,12 @@ export interface Application {
   discoveredElements: number;
   discoveredRoutes: string[];
   framework: string;
+  discoveryStatus?: DiscoveryRunStatus;
+  discoveryRunId?: string;
+  pagesCount?: number;
+  discoveryError?: string | null;
+  discoverySummary?: ApiDiscoveryRunSummary | null;
+  discoveredPages?: ApiDiscoveredPage[];
 }
 
 export interface TestRunStep {

@@ -1,19 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { Bot, CheckCircle2, Menu, Plus, X } from "lucide-react";
-import type { ApiApplicationData } from "@/lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, Bot, CheckCircle2, Menu, Plus, X } from "lucide-react";
 import {
-  INITIAL_APPLICATIONS,
   INITIAL_BUGS,
   INITIAL_TEST_CASES,
   INITIAL_TEST_RUNS,
 } from "@/data/mockData";
 import {
+  fetchApplicationDetailRequest,
+  fetchApplicationsRequest,
+  triggerDiscoveryRequest,
+  type ApiApplicationData,
+  type DiscoveryRunStatus,
+} from "@/lib/api";
+import {
   Application,
   BugIssue,
   BugStatus,
   NavSection,
+  RunStatus,
   TestRun,
 } from "@/types/qa";
 import { AddApplicationModal } from "./AddApplicationModal";
@@ -65,81 +71,246 @@ const SECTION_META: Record<
   },
 };
 
+function mapDiscoveryStatusToRunStatus(
+  status?: DiscoveryRunStatus
+): RunStatus {
+  switch (status) {
+    case "COMPLETED":
+      return "Completed";
+    case "RUNNING":
+      return "Running";
+    case "FAILED":
+      return "Failed";
+    case "PENDING":
+      return "Pending";
+    default:
+      return "Not Tested";
+  }
+}
+
+function formatRelativeTime(isoDate: string | null): string {
+  if (!isoDate) return "Not tested yet";
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return new Date(isoDate).toLocaleDateString();
+}
+
+function mapApiApplication(record: ApiApplicationData): Application {
+  const latestRun = record.discoveryRuns?.[0];
+  const discoveryStatus = latestRun?.status;
+
+  let lastTested = "Not tested yet";
+  if (discoveryStatus === "PENDING") lastTested = "Queued for discovery";
+  else if (discoveryStatus === "RUNNING") lastTested = "Discovering now";
+  else if (latestRun?.completedAt) lastTested = formatRelativeTime(latestRun.completedAt);
+  else if (latestRun?.createdAt) lastTested = formatRelativeTime(latestRun.createdAt);
+
+  return {
+    id: record.id,
+    name: record.name,
+    stagingUrl: record.url,
+    lastTested,
+    testCasesCount: 0,
+    latestRunStatus: mapDiscoveryStatusToRunStatus(discoveryStatus),
+    discoveredElements: 0,
+    discoveredRoutes: latestRun?.pages?.map((p) => p.url) ?? [],
+    framework: "Web App",
+    discoveryStatus,
+    discoveryRunId: latestRun?.id,
+    pagesCount: latestRun?.pagesCount ?? 0,
+    discoveryError: latestRun?.errorMessage ?? null,
+    discoverySummary: latestRun?.summary ?? null,
+    discoveredPages: latestRun?.pages ?? [],
+  };
+}
+
 export function DashboardClient() {
   const [activeSection, setActiveSection] = useState<NavSection>("overview");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [applications, setApplications] =
-    useState<Application[]>(INITIAL_APPLICATIONS);
-  const [testRuns, setTestRuns] = useState<TestRun[]>(INITIAL_TEST_RUNS);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [isLoadingApps, setIsLoadingApps] = useState(true);
+  const [appsError, setAppsError] = useState<string | null>(null);
+
+  const [testRuns] = useState<TestRun[]>(INITIAL_TEST_RUNS);
   const [bugs, setBugs] = useState<BugIssue[]>(INITIAL_BUGS);
   const [testCases] = useState(INITIAL_TEST_CASES);
 
-  const [totalRunsCount, setTotalRunsCount] = useState(128);
+  const [totalRunsCount] = useState(128);
   const [passedRunsCount] = useState(112);
   const [bugsDiscoveredCount] = useState(16);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [selectedRun, setSelectedRun] = useState<TestRun | null>(null);
   const [selectedBug, setSelectedBug] = useState<BugIssue | null>(null);
   const [successNotice, setSuccessNotice] = useState<Application | null>(null);
 
-  const handleApplicationAdded = (created: ApiApplicationData) => {
-    const newApp: Application = {
-      id: created.id,
-      name: created.name,
-      stagingUrl: created.url,
-      lastTested: "Not tested yet",
-      testCasesCount: 0,
-      latestRunStatus: "Not Tested",
-      discoveredElements: 0,
-      discoveredRoutes: ["/"],
-      framework: "Not scanned yet",
-    };
+  const loadApplications = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsLoadingApps(true);
+    try {
+      const response = await fetchApplicationsRequest();
+      setApplications(response.data.map(mapApiApplication));
+      setAppsError(null);
+    } catch (error) {
+      setAppsError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load applications from the backend."
+      );
+    } finally {
+      setIsLoadingApps(false);
+    }
+  }, []);
 
-    setApplications((prev) => [newApp, ...prev]);
-    setSuccessNotice(newApp);
+  const loadApplicationDetail = useCallback(async (id: string) => {
+    try {
+      const response = await fetchApplicationDetailRequest(id);
+      const mapped = mapApiApplication(response.data);
+      setSelectedApp((prev) => (prev && prev.id === id ? mapped : prev));
+    } catch {
+      // Keep existing selectedApp summary if detail fetch fails transiently
+    } finally {
+      setIsLoadingDetail(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetchApplicationsRequest()
+      .then((response) => {
+        if (cancelled) return;
+        setApplications(response.data.map(mapApiApplication));
+        setAppsError(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setAppsError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load applications from the backend."
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingApps(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const hasActiveDiscovery = applications.some(
+    (app) =>
+      app.discoveryStatus === "PENDING" || app.discoveryStatus === "RUNNING"
+  );
+
+  // Poll application list while any discovery run is active
+  useEffect(() => {
+    if (!hasActiveDiscovery) return;
+    const timer = setInterval(() => {
+      void loadApplications(false);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [hasActiveDiscovery, loadApplications]);
+
+  // Poll open application detail drawer while its discovery run is active
+  const selectedAppId = selectedApp?.id ?? null;
+  const isSelectedAppDiscovering =
+    selectedApp?.discoveryStatus === "PENDING" ||
+    selectedApp?.discoveryStatus === "RUNNING";
+
+  const handleSelectApplication = (app: Application) => {
+    setIsLoadingDetail(true);
+    setSelectedApp(app);
   };
 
-  const handleTriggerRun = (app: Application) => {
-    const newRun: TestRun = {
-      id: `run-${Date.now()}`,
-      applicationId: app.id,
-      applicationName: app.name,
-      runLabel: `Run #${1085 + testRuns.length} · Autonomous Crawl`,
-      date: "Dec 3, 2026 · Just now",
-      totalTests: app.testCasesCount || 12,
-      passed: 0,
-      failed: 0,
-      status: "Running",
-      duration: "0m 04s",
-      trigger: "Manual",
-      browser: "Chromium 131 (Playwright)",
-      steps: [
-        {
-          id: "step-live-1",
-          name: `Crawling ${app.stagingUrl} and verifying interactive elements`,
-          status: "Running",
-          durationMs: 0,
-        },
-      ],
-    };
+  useEffect(() => {
+    if (!selectedAppId) return;
+    let cancelled = false;
 
-    setTestRuns((prev) => [newRun, ...prev]);
+    fetchApplicationDetailRequest(selectedAppId)
+      .then((response) => {
+        if (cancelled) return;
+        const mapped = mapApiApplication(response.data);
+        setSelectedApp((prev) =>
+          prev && prev.id === selectedAppId ? mapped : prev
+        );
+      })
+      .catch(() => {
+        // Keep existing selectedApp summary if detail fetch fails transiently
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingDetail(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAppId]);
+
+  useEffect(() => {
+    if (!selectedAppId || !isSelectedAppDiscovering) return;
+    const timer = setInterval(() => {
+      void loadApplicationDetail(selectedAppId);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [selectedAppId, isSelectedAppDiscovering, loadApplicationDetail]);
+
+  const handleApplicationAdded = (created: ApiApplicationData) => {
+    const newApp = mapApiApplication(created);
+    setApplications((prev) => [newApp, ...prev]);
+    setSuccessNotice(newApp);
+    setAppsError(null);
+  };
+
+  const handleTriggerDiscovery = async (app: Application) => {
+    const response = await triggerDiscoveryRequest(app.id);
+    const run = response.data;
+    const nextStatus = mapDiscoveryStatusToRunStatus(run.status);
+
     setApplications((prev) =>
       prev.map((item) =>
         item.id === app.id
-          ? { ...item, latestRunStatus: "Running", lastTested: "Running now" }
+          ? {
+            ...item,
+            discoveryStatus: run.status,
+            discoveryRunId: run.id,
+            latestRunStatus: nextStatus,
+            lastTested:
+              run.status === "RUNNING"
+                ? "Discovering now"
+                : "Queued for discovery",
+            pagesCount: run.pagesCount,
+            discoveryError: null,
+          }
           : item
       )
     );
+
     setSelectedApp((prev) =>
       prev && prev.id === app.id
-        ? { ...prev, latestRunStatus: "Running", lastTested: "Running now" }
+        ? {
+          ...prev,
+          discoveryStatus: run.status,
+          discoveryRunId: run.id,
+          latestRunStatus: nextStatus,
+          lastTested:
+            run.status === "RUNNING"
+              ? "Discovering now"
+              : "Queued for discovery",
+          pagesCount: run.pagesCount,
+          discoveryError: null,
+          discoveredPages: [],
+        }
         : prev
     );
-    setTotalRunsCount((prev) => prev + 1);
   };
 
   const handleUpdateBugStatus = (bugId: string, status: BugStatus) => {
@@ -208,6 +379,25 @@ export function DashboardClient() {
             )}
           </div>
 
+          {appsError && (
+            <div
+              role="alert"
+              className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              <span className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {appsError}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadApplications(true)}
+                className="font-medium underline underline-offset-2 hover:text-red-900"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {successNotice && (
             <div
               role="status"
@@ -220,8 +410,8 @@ export function DashboardClient() {
                 />
                 <span>
                   <strong className="font-semibold">{successNotice.name}</strong>{" "}
-                  was registered ({successNotice.stagingUrl}). No tests have been
-                  executed yet.
+                  was registered ({successNotice.stagingUrl}) and autonomous
+                  discovery has started.
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -267,7 +457,8 @@ export function DashboardClient() {
                 <div className="xl:col-span-7">
                   <ApplicationsSection
                     applications={applications}
-                    onSelectApplication={setSelectedApp}
+                    isLoading={isLoadingApps}
+                    onSelectApplication={handleSelectApplication}
                     onViewAll={() => setActiveSection("applications")}
                   />
                 </div>
@@ -285,7 +476,8 @@ export function DashboardClient() {
           {activeSection === "applications" && (
             <ApplicationsSection
               applications={applications}
-              onSelectApplication={setSelectedApp}
+              isLoading={isLoadingApps}
+              onSelectApplication={handleSelectApplication}
             />
           )}
 
@@ -320,8 +512,9 @@ export function DashboardClient() {
 
       <ApplicationDetailDrawer
         application={selectedApp}
+        isLoadingDetail={isLoadingDetail}
         onClose={() => setSelectedApp(null)}
-        onTriggerRun={handleTriggerRun}
+        onTriggerRun={handleTriggerDiscovery}
       />
 
       <TestRunDetailDrawer
